@@ -109,8 +109,8 @@ class RRFWindow(QMainWindow):
 
         subtitle = QLabel(
             "Load a chromatographic XLSX file. The app resolves molecular formulas from the "
-            "Chemical dictionary, calculates C, H, Molecular Weight, RRF, RRF*V and w, %, "
-            "then creates the Class summary heatmap."
+            "Compound Name or Group Name using the Chemical dictionary, calculates C, H, "
+            "Molecular Weight, RRF, RRF*V and w, %, then creates the Class summary heatmap."
         )
         subtitle.setWordWrap(True)
         layout.addWidget(subtitle)
@@ -149,9 +149,11 @@ class RRFWindow(QMainWindow):
 
         info = QLabel(
             "Each row is either a class or an exact compound. "
-            "Class example: aromatic | class | C[n]H[2*n-6]. "
+            "Class examples: aromatic | class | C[n]H[2*n-6], or "
+            "shifted series | class | C[n+6]H[2*n+6]O2N. "
             "Exact compound example: benzoic acid | compound | C7H6O2. "
-            "Molecular weight is calculated automatically from the resolved formula."
+            "Here n is the number from C<number> in Group Name. Molecular weight is "
+            "calculated automatically for every element in the resolved formula."
         )
         info.setWordWrap(True)
         layout.addWidget(info)
@@ -293,7 +295,8 @@ class RRFWindow(QMainWindow):
         wb = load_workbook(self.input_path, read_only=True, data_only=False)
         ws = wb.active
         header_row, headers = core.find_header_row_and_columns(ws)
-        group_col = headers["group name"]
+        compound_col = headers.get("compound name")
+        group_col = headers.get("group name")
         volume_col = headers["volume"]
 
         errors = []
@@ -302,17 +305,26 @@ class RRFWindow(QMainWindow):
         total_rows = 0
         no_c_rows = []
         suffix_rows = []
+        compound_fallback_rows = []
+        unidentified_rows = []
 
         for row_idx in range(header_row + 1, ws.max_row + 1):
-            group_name = ws.cell(row_idx, group_col).value
+            compound_name = ws.cell(row_idx, compound_col).value if compound_col else None
+            group_name = ws.cell(row_idx, group_col).value if group_col else None
             volume = ws.cell(row_idx, volume_col).value
 
-            if group_name is None and volume is None:
+            if (
+                not core.has_text(compound_name)
+                and not core.has_text(group_name)
+                and volume is None
+            ):
                 continue
             total_rows += 1
 
-            if group_name is None or core.normalize_text(group_name) == "":
-                errors.append(f"row {row_idx}: empty Group Name")
+            if not core.has_text(compound_name) and not core.has_text(group_name):
+                errors.append(
+                    f"row {row_idx}: both Compound Name and Group Name are empty"
+                )
                 continue
 
             try:
@@ -322,11 +334,22 @@ class RRFWindow(QMainWindow):
                 continue
 
             try:
-                resolved = core.resolve_group_name(group_name, dictionary_rows)
+                resolved = core.resolve_input_chemical(
+                    compound_name, group_name, dictionary_rows
+                )
                 if resolved.suffix:
-                    suffix_rows.append((row_idx, core.normalize_text(group_name)))
+                    identity = group_name if core.has_text(group_name) else compound_name
+                    suffix_rows.append((row_idx, core.normalize_text(identity)))
+                if resolved.compound_fallback:
+                    compound_fallback_rows.append(
+                        (row_idx, core.normalize_text(compound_name))
+                    )
+            except core.UnidentifiedChemical:
+                identity = compound_name if core.has_text(compound_name) else group_name
+                unidentified_rows.append((row_idx, core.normalize_text(identity)))
             except core.MissingCarbonNumber:
-                no_c_rows.append((row_idx, core.normalize_text(group_name)))
+                identity = compound_name if core.has_text(compound_name) else group_name
+                no_c_rows.append((row_idx, core.normalize_text(identity)))
             except core.UnknownChemical as exc:
                 text = str(exc)
                 unknown.setdefault(text, []).append(row_idx)
@@ -348,6 +371,16 @@ class RRFWindow(QMainWindow):
         if suffix_rows:
             warnings.append(
                 f"{len(suffix_rows)} row(s) contain '+' or '?'; numeric C will be used."
+            )
+        if compound_fallback_rows:
+            warnings.append(
+                f"{len(compound_fallback_rows)} unknown Compound Name value(s) will be "
+                "calculated from Group Name."
+            )
+        if unidentified_rows:
+            warnings.append(
+                f"{len(unidentified_rows)} Unidentified row(s) will be skipped because "
+                "their molecular formula is unknown."
             )
 
         return {
@@ -439,6 +472,16 @@ class RRFWindow(QMainWindow):
         if stats["skipped_no_c"]:
             self._log(
                 f"WARNING: skipped {len(stats['skipped_no_c'])} class row(s) without explicit C number."
+            )
+        if stats["compound_fallback_rows"]:
+            self._log(
+                f"WARNING: {len(stats['compound_fallback_rows'])} unknown Compound Name "
+                "value(s) were calculated from Group Name."
+            )
+        if stats["unidentified_rows"]:
+            self._log(
+                f"WARNING: skipped {len(stats['unidentified_rows'])} Unidentified "
+                "row(s) without a molecular formula."
             )
 
         self.status_label.setText("Status: finished")

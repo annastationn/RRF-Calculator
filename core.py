@@ -21,7 +21,7 @@ import json
 import math
 import re
 from copy import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from openpyxl import load_workbook
@@ -30,19 +30,127 @@ from openpyxl.styles import Alignment, Font
 
 
 NORMALIZATION_FACTOR = 0.83905
+# Conventional atomic weights are used where they exist. For elements that do
+# not have one, the mass number of a representative isotope is stored instead.
 ATOMIC_WEIGHTS = {
     "H": 1.008,
+    "He": 4.002602,
+    "Li": 6.94,
+    "Be": 9.0121831,
     "B": 10.81,
     "C": 12.011,
     "N": 14.007,
     "O": 15.999,
     "F": 18.998403163,
+    "Ne": 20.1797,
+    "Na": 22.98976928,
+    "Mg": 24.305,
+    "Al": 26.9815385,
     "Si": 28.085,
     "P": 30.973761998,
     "S": 32.06,
     "Cl": 35.45,
+    "Ar": 39.948,
+    "K": 39.0983,
+    "Ca": 40.078,
+    "Sc": 44.955908,
+    "Ti": 47.867,
+    "V": 50.9415,
+    "Cr": 51.9961,
+    "Mn": 54.938044,
+    "Fe": 55.845,
+    "Co": 58.933194,
+    "Ni": 58.6934,
+    "Cu": 63.546,
+    "Zn": 65.38,
+    "Ga": 69.723,
+    "Ge": 72.630,
+    "As": 74.921595,
+    "Se": 78.971,
     "Br": 79.904,
+    "Kr": 83.798,
+    "Rb": 85.4678,
+    "Sr": 87.62,
+    "Y": 88.90584,
+    "Zr": 91.224,
+    "Nb": 92.90637,
+    "Mo": 95.95,
+    "Tc": 98.0,
+    "Ru": 101.07,
+    "Rh": 102.90550,
+    "Pd": 106.42,
+    "Ag": 107.8682,
+    "Cd": 112.414,
+    "In": 114.818,
+    "Sn": 118.710,
+    "Sb": 121.760,
+    "Te": 127.60,
     "I": 126.90447,
+    "Xe": 131.293,
+    "Cs": 132.90545196,
+    "Ba": 137.327,
+    "La": 138.90547,
+    "Ce": 140.116,
+    "Pr": 140.90766,
+    "Nd": 144.242,
+    "Pm": 145.0,
+    "Sm": 150.36,
+    "Eu": 151.964,
+    "Gd": 157.25,
+    "Tb": 158.92535,
+    "Dy": 162.500,
+    "Ho": 164.93033,
+    "Er": 167.259,
+    "Tm": 168.93422,
+    "Yb": 173.045,
+    "Lu": 174.9668,
+    "Hf": 178.49,
+    "Ta": 180.94788,
+    "W": 183.84,
+    "Re": 186.207,
+    "Os": 190.23,
+    "Ir": 192.217,
+    "Pt": 195.084,
+    "Au": 196.966569,
+    "Hg": 200.592,
+    "Tl": 204.38,
+    "Pb": 207.2,
+    "Bi": 208.98040,
+    "Po": 209.0,
+    "At": 210.0,
+    "Rn": 222.0,
+    "Fr": 223.0,
+    "Ra": 226.0,
+    "Ac": 227.0,
+    "Th": 232.0377,
+    "Pa": 231.03588,
+    "U": 238.02891,
+    "Np": 237.0,
+    "Pu": 244.0,
+    "Am": 243.0,
+    "Cm": 247.0,
+    "Bk": 247.0,
+    "Cf": 251.0,
+    "Es": 252.0,
+    "Fm": 257.0,
+    "Md": 258.0,
+    "No": 259.0,
+    "Lr": 266.0,
+    "Rf": 267.0,
+    "Db": 268.0,
+    "Sg": 269.0,
+    "Bh": 270.0,
+    "Hs": 277.0,
+    "Mt": 278.0,
+    "Ds": 281.0,
+    "Rg": 282.0,
+    "Cn": 285.0,
+    "Nh": 286.0,
+    "Fl": 289.0,
+    "Mc": 290.0,
+    "Lv": 293.0,
+    "Ts": 294.0,
+    "Og": 294.0,
 }
 C_AW = ATOMIC_WEIGHTS["C"]
 
@@ -60,8 +168,16 @@ class UnknownChemical(Exception):
     """Raised when Group Name has no matching dictionary entry."""
 
 
+class UnidentifiedChemical(Exception):
+    """Raised for a row explicitly marked as chemically unidentified."""
+
+
 GROUP_RE = re.compile(
     r"^(?P<name>.+?)(?:\s+C(?P<C>\d+)(?P<suffix>\+|\s*\?)?)?$",
+    re.IGNORECASE,
+)
+PREFIX_GROUP_RE = re.compile(
+    r"^C(?P<C>\d+)\s*-\s*(?P<name>.+?)$",
     re.IGNORECASE,
 )
 EXACT_TOKEN_RE = re.compile(r"([A-Z][a-z]?)(\d*)")
@@ -79,10 +195,23 @@ class ResolvedChemical:
     hydrogen_count: int
     suffix: str | None
     summary_group: str
+    input_source: str = "group"
+    compound_fallback: bool = False
 
 
 def normalize_text(value: object) -> str:
     return re.sub(r"\s+", " ", str(value).strip())
+
+
+def normalize_lookup_name(value: object) -> str:
+    """Normalize a dictionary key without changing the displayed name.
+
+    A trailing ``(?)`` is an identification-confidence marker used by source
+    exports, not part of the chemical name.
+    """
+    text = normalize_text(value)
+    text = re.sub(r"\s*\(\s*\?\s*\)\s*$", "", text)
+    return text.casefold()
 
 
 def _safe_numeric_eval(expression: str, variable_name: str, variable_value: int) -> float:
@@ -336,7 +465,7 @@ def build_dictionary_index(rows: list[dict]) -> dict[str, dict[str, dict[str, st
     validated = validate_dictionary(rows)
     index: dict[str, dict[str, dict[str, str]]] = {}
     for row in validated:
-        index.setdefault(row["name"].casefold(), {})[row["type"]] = row
+        index.setdefault(normalize_lookup_name(row["name"]), {})[row["type"]] = row
     return index
 
 
@@ -350,12 +479,20 @@ def load_dictionary_json(path: Path) -> list[dict[str, str]]:
 
 def resolve_group_name(group_name: object, dictionary_rows: list[dict]) -> ResolvedChemical:
     text = normalize_text(group_name)
-    match = GROUP_RE.fullmatch(text)
+    if normalize_lookup_name(text) == "unidentified":
+        raise UnidentifiedChemical("Chemical is marked as Unidentified.")
+    # Both source conventions are accepted:
+    #   aromatic C10  -> n is written after the class
+    #   C2-benzene    -> n is written before the class
+    match = PREFIX_GROUP_RE.fullmatch(text)
+    prefix_notation = match is not None
+    if match is None:
+        match = GROUP_RE.fullmatch(text)
     if not match:
-        raise ValueError(f"Cannot parse Group Name {text!r}")
+        raise ValueError(f"Cannot parse chemical/class name {text!r}")
 
     base_name = normalize_text(match.group("name"))
-    key = base_name.casefold()
+    key = normalize_lookup_name(base_name)
     index = build_dictionary_index(dictionary_rows)
     variants = index.get(key)
     if not variants:
@@ -364,7 +501,7 @@ def resolve_group_name(group_name: object, dictionary_rows: list[dict]) -> Resol
         )
 
     c_text = match.group("C")
-    suffix = match.group("suffix")
+    suffix = None if prefix_notation else match.group("suffix")
 
     if c_text:
         entry = variants.get("class")
@@ -411,16 +548,75 @@ def resolve_group_name(group_name: object, dictionary_rows: list[dict]) -> Resol
     )
 
 
+def has_text(value: object) -> bool:
+    return value is not None and normalize_text(value) != ""
+
+
+def resolve_input_chemical(
+    compound_name: object,
+    group_name: object,
+    dictionary_rows: list[dict],
+) -> ResolvedChemical:
+    """Resolve one input row from Compound Name and/or Group Name.
+
+    An exact compound has priority because it provides the most specific
+    formula. If it is unknown but a group is present, the group is used as a
+    fallback (this also covers rows named ``Unidentified``). When both values
+    resolve, the compound supplies the formula and the group supplies the
+    summary classification.
+    """
+    compound_present = has_text(compound_name)
+    group_present = has_text(group_name)
+    if not compound_present and not group_present:
+        raise ValueError("Both Compound Name and Group Name are empty.")
+
+    if not compound_present:
+        return replace(
+            resolve_group_name(group_name, dictionary_rows), input_source="group"
+        )
+
+    try:
+        compound = resolve_group_name(compound_name, dictionary_rows)
+    except (UnknownChemical, MissingCarbonNumber, UnidentifiedChemical):
+        if group_present:
+            return replace(
+                resolve_group_name(group_name, dictionary_rows),
+                input_source="group",
+                compound_fallback=True,
+            )
+        raise
+
+    # Some exports place parameterized classes such as ``C2-benzene`` in the
+    # Compound Name column. The dictionary entry and name syntax, rather than
+    # the Excel column heading, determine whether this is a class or compound.
+    compound = replace(compound, input_source="compound")
+
+    if group_present:
+        try:
+            group = resolve_group_name(group_name, dictionary_rows)
+        except (UnknownChemical, MissingCarbonNumber, ValueError):
+            # The exact compound is sufficient for calculation. Its own
+            # summary_group remains the safe fallback for an unknown group.
+            pass
+        else:
+            compound = replace(compound, summary_group=group.summary_group)
+
+    return compound
+
+
 def find_header_row_and_columns(ws):
-    required = {"group name", "volume"}
     for row_idx in range(1, min(ws.max_row, 20) + 1):
         headers = {}
         for cell in ws[row_idx]:
             if cell.value is not None:
                 headers[normalize_text(cell.value).casefold()] = cell.column
-        if required.issubset(headers):
+        has_identity = "group name" in headers or "compound name" in headers
+        if "volume" in headers and has_identity:
             return row_idx, headers
-    raise ValueError("Could not find a header row containing both 'Group Name' and 'Volume'.")
+    raise ValueError(
+        "Could not find a header row containing 'Volume' and at least one of "
+        "'Compound Name' or 'Group Name'."
+    )
 
 
 def get_or_create_column(ws, header_row: int, header_name: str, style_source_col: int):
@@ -523,7 +719,8 @@ def calculate_file(input_path: Path, dictionary_rows: list[dict], output_path: P
     wb = load_workbook(input_path)
     ws = wb.active
     header_row, headers = find_header_row_and_columns(ws)
-    group_col = headers["group name"]
+    compound_col = headers.get("compound name")
+    group_col = headers.get("group name")
     volume_col = headers["volume"]
 
     col_C = get_or_create_column(ws, header_row, "C", volume_col)
@@ -538,14 +735,17 @@ def calculate_file(input_path: Path, dictionary_rows: list[dict], output_path: P
     errors = []
     suffix_rows = []
     skipped_no_c = []
+    compound_fallback_rows = []
+    unidentified_rows = []
 
     for row_idx in range(header_row + 1, ws.max_row + 1):
-        group_name = ws.cell(row_idx, group_col).value
+        compound_name = ws.cell(row_idx, compound_col).value if compound_col else None
+        group_name = ws.cell(row_idx, group_col).value if group_col else None
         volume = ws.cell(row_idx, volume_col).value
-        if group_name is None and volume is None:
+        if not has_text(compound_name) and not has_text(group_name) and volume is None:
             continue
-        if group_name is None or normalize_text(group_name) == "":
-            errors.append(f"row {row_idx}: empty Group Name")
+        if not has_text(compound_name) and not has_text(group_name):
+            errors.append(f"row {row_idx}: both Compound Name and Group Name are empty")
             continue
         try:
             volume = float(volume)
@@ -554,16 +754,24 @@ def calculate_file(input_path: Path, dictionary_rows: list[dict], output_path: P
             continue
 
         try:
-            resolved = resolve_group_name(group_name, dictionary_rows)
+            resolved = resolve_input_chemical(compound_name, group_name, dictionary_rows)
+        except UnidentifiedChemical:
+            identity = compound_name if has_text(compound_name) else group_name
+            unidentified_rows.append((row_idx, normalize_text(identity)))
+            continue
         except MissingCarbonNumber:
-            skipped_no_c.append((row_idx, normalize_text(group_name)))
+            identity = compound_name if has_text(compound_name) else group_name
+            skipped_no_c.append((row_idx, normalize_text(identity)))
             continue
         except Exception as exc:
             errors.append(f"row {row_idx}: {exc}")
             continue
 
         if resolved.suffix:
-            suffix_rows.append((row_idx, normalize_text(group_name)))
+            identity = group_name if has_text(group_name) else compound_name
+            suffix_rows.append((row_idx, normalize_text(identity)))
+        if resolved.compound_fallback:
+            compound_fallback_rows.append((row_idx, normalize_text(compound_name)))
 
         rrf = calculate_rrf(resolved.molecular_weight, resolved.carbon_count)
         rrf_v = rrf * volume
@@ -619,6 +827,8 @@ def calculate_file(input_path: Path, dictionary_rows: list[dict], output_path: P
         "sum_w": sum(item["RRF*V"] / total_rrf_v * 100 for item in calculated_rows),
         "suffix_rows": suffix_rows,
         "skipped_no_c": skipped_no_c,
+        "compound_fallback_rows": compound_fallback_rows,
+        "unidentified_rows": unidentified_rows,
         "summary_sheet": SUMMARY_SHEET_NAME,
     }
 
@@ -645,6 +855,15 @@ def main() -> None:
         print(f"Warning: {len(stats['suffix_rows'])} row(s) contain '+' or '?'.")
     if stats["skipped_no_c"]:
         print(f"Skipped {len(stats['skipped_no_c'])} class row(s) without explicit C number.")
+    if stats["compound_fallback_rows"]:
+        print(
+            f"Warning: {len(stats['compound_fallback_rows'])} unknown compound name(s) "
+            "were calculated from Group Name."
+        )
+    if stats["unidentified_rows"]:
+        print(
+            f"Warning: skipped {len(stats['unidentified_rows'])} Unidentified row(s)."
+        )
 
 
 if __name__ == "__main__":

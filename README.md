@@ -21,11 +21,26 @@ Two entry types are supported:
 - `class` — a homologous class that requires `C<number>` in `Group Name`.
 - `compound` — an exact compound with a fixed molecular formula.
 
+Input workbooks may contain `Compound Name`, `Group Name`, or both. `Volume`
+is always required. If both names are present, `Compound Name` supplies the
+exact formula and `Group Name` supplies the classification used in the summary.
+If the compound is unknown but the group is recognized, the group rule is used
+as a fallback.
+
+Parameterized classes may use either source naming convention: `aromatic C10`
+or prefix notation such as `C2-benzene`. In both cases the extracted number is
+substituted for `n` in that class's formula rule.
+
+A trailing uncertainty marker such as `Methylpiperazine (?)` is ignored during
+dictionary lookup. Rows explicitly named `Unidentified` are skipped with a
+warning because no chemically valid formula can be inferred from that label.
+
 Examples:
 
 ```text
 aromatic | class | C[n]H[2*n-6] | monocyclic aromatics
 phenol class example | class | C[n]H[2*n-6]O | phenols
+shifted series | class | C[n+6]H[2*n+6]O2N | nitrogen compounds
 benzoic acid | compound | C7H6O2 | acids
 ```
 
@@ -40,6 +55,18 @@ Group Name: aromatic C10
 rule: C[n]H[2*n-6]
 result: C10H14
 ```
+
+`n` is always the number written after the class name in `Group Name`. It may
+be used in an arithmetic expression for any element. For example:
+
+```text
+Group Name: shifted series C10
+rule: C[n+6]H[2*n+6]O2N
+result: C16H26O2N
+```
+
+Supported operators inside square brackets are `+`, `-`, `*`, `/`, `**`, and
+parentheses. Every resulting atom count must be a non-negative integer.
 
 For an exact compound:
 
@@ -59,7 +86,8 @@ The program parses the final formula and automatically calculates:
 - RRF*V
 - w, %
 
-Supported elements in v2: H, B, C, N, O, F, Si, P, S, Cl, Br, I.
+All 118 currently named chemical elements are recognized. For elements without
+a standard atomic weight, the representative isotope mass number is used.
 
 ## RRF model
 
