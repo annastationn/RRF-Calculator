@@ -30,6 +30,9 @@ from openpyxl.styles import Alignment, Font
 
 
 NORMALIZATION_FACTOR = 0.83905
+UNIDENTIFIED_RRF = 1.2
+# Extend this set if source files introduce additional labels for unknown peaks.
+UNIDENTIFIED_LABELS = frozenset({"unidentified"})
 # Conventional atomic weights are used where they exist. For elements that do
 # not have one, the mass number of a representative isotope is stored instead.
 ATOMIC_WEIGHTS = {
@@ -552,6 +555,21 @@ def has_text(value: object) -> bool:
     return value is not None and normalize_text(value) != ""
 
 
+def is_unidentified_name(value: object) -> bool:
+    return has_text(value) and normalize_text(value).casefold() in UNIDENTIFIED_LABELS
+
+
+def is_unidentified_input(compound_name: object, group_name: object) -> bool:
+    """Return whether a row must use the fixed RRF for unknown components.
+
+    Group Name is authoritative when present. Compound Name is checked only
+    for backwards compatibility with exports that leave Group Name empty.
+    """
+    if is_unidentified_name(group_name):
+        return True
+    return not has_text(group_name) and is_unidentified_name(compound_name)
+
+
 def resolve_input_chemical(
     compound_name: object,
     group_name: object,
@@ -644,16 +662,20 @@ def create_summary_sheet(wb, calculated_rows: list[dict], total_rrf_v: float, su
         del wb[SUMMARY_SHEET_NAME]
     ws_summary = wb.create_sheet(SUMMARY_SHEET_NAME)
 
-    observed_c = [int(item["C"]) for item in calculated_rows]
+    observed_c = [int(item["C"]) for item in calculated_rows if item["C"] is not None]
     c_min = min([SUMMARY_C_MIN] + observed_c) if observed_c else SUMMARY_C_MIN
     c_max = max([SUMMARY_C_MAX] + observed_c) if observed_c else SUMMARY_C_MAX
     carbon_numbers = list(range(c_min, c_max + 1))
 
     summary = {c: {group: 0.0 for group in summary_columns} for c in carbon_numbers}
+    unidentified_summary = {group: 0.0 for group in summary_columns}
     for item in calculated_rows:
-        c = int(item["C"])
         group = str(item["summary_group"])
-        summary[c][group] += item["RRF*V"] / total_rrf_v * 100.0
+        value = item["RRF*V"] / total_rrf_v * 100.0
+        if item["C"] is None:
+            unidentified_summary[group] += value
+        else:
+            summary[int(item["C"])][group] += value
 
     headers = ["C"] + summary_columns
     for col_idx, value in enumerate(headers, start=1):
@@ -674,11 +696,29 @@ def create_summary_sheet(wb, calculated_rows: list[dict], total_rrf_v: float, su
                 cell.value = value
                 cell.number_format = "0.00"
 
-    totals_row = first_data_row + len(carbon_numbers) + 1
+    unidentified_row = first_data_row + len(carbon_numbers)
+    if any(not math.isclose(value, 0.0, abs_tol=1e-15) for value in unidentified_summary.values()):
+        ws_summary.cell(row=unidentified_row, column=1, value="Unidentified")
+        for col_idx, group in enumerate(summary_columns, start=2):
+            value = unidentified_summary[group]
+            cell = ws_summary.cell(row=unidentified_row, column=col_idx)
+            if math.isclose(value, 0.0, abs_tol=1e-15):
+                cell.value = "-"
+            else:
+                cell.value = value
+                cell.number_format = "0.00"
+        last_summary_row = unidentified_row
+    else:
+        last_summary_row = first_data_row + len(carbon_numbers) - 1
+
+    totals_row = last_summary_row + 2
     ws_summary.cell(row=totals_row, column=1, value="Total").font = Font(bold=True)
     grand_total = 0.0
     for col_idx, group in enumerate(summary_columns, start=2):
-        total = sum(summary[c][group] for c in carbon_numbers)
+        total = (
+            sum(summary[c][group] for c in carbon_numbers)
+            + unidentified_summary[group]
+        )
         grand_total += total
         cell = ws_summary.cell(row=totals_row, column=col_idx, value=total)
         cell.number_format = "0.00"
@@ -690,9 +730,9 @@ def create_summary_sheet(wb, calculated_rows: list[dict], total_rrf_v: float, su
     grand_cell.number_format = "0.00"
     grand_cell.font = Font(bold=True)
 
-    if summary_columns and carbon_numbers:
+    if summary_columns and last_summary_row >= first_data_row:
         first_cell = ws_summary.cell(first_data_row, 2).coordinate
-        last_cell = ws_summary.cell(first_data_row + len(carbon_numbers) - 1, 1 + len(summary_columns)).coordinate
+        last_cell = ws_summary.cell(last_summary_row, 1 + len(summary_columns)).coordinate
         ws_summary.conditional_formatting.add(
             f"{first_cell}:{last_cell}",
             ColorScaleRule(
@@ -753,11 +793,29 @@ def calculate_file(input_path: Path, dictionary_rows: list[dict], output_path: P
             errors.append(f"row {row_idx}: invalid Volume = {volume!r}")
             continue
 
+        if is_unidentified_input(compound_name, group_name):
+            identity = group_name if has_text(group_name) else compound_name
+            rrf_v = UNIDENTIFIED_RRF * volume
+            unidentified_rows.append((row_idx, normalize_text(identity)))
+            calculated_rows.append(
+                {
+                    "row": row_idx,
+                    "name": "Unidentified",
+                    "summary_group": "Unidentified",
+                    "C": None,
+                    "H": None,
+                    "Formula": None,
+                    "Molecular Weight": None,
+                    "RRF": UNIDENTIFIED_RRF,
+                    "RRF*V": rrf_v,
+                }
+            )
+            continue
+
         try:
             resolved = resolve_input_chemical(compound_name, group_name, dictionary_rows)
         except UnidentifiedChemical:
-            identity = compound_name if has_text(compound_name) else group_name
-            unidentified_rows.append((row_idx, normalize_text(identity)))
+            errors.append(f"row {row_idx}: unsupported unidentified label")
             continue
         except MissingCarbonNumber:
             identity = compound_name if has_text(compound_name) else group_name
@@ -818,6 +876,9 @@ def calculate_file(input_path: Path, dictionary_rows: list[dict], output_path: P
         ws.cell(row_idx, col_w).number_format = "0.00"
 
     summary_columns = list(dict.fromkeys(row["summary_group"] for row in dictionary_rows))
+    for item in calculated_rows:
+        if item["summary_group"] not in summary_columns:
+            summary_columns.append(item["summary_group"])
     create_summary_sheet(wb, calculated_rows, total_rrf_v, summary_columns)
     wb.save(output_path)
 
@@ -862,7 +923,8 @@ def main() -> None:
         )
     if stats["unidentified_rows"]:
         print(
-            f"Warning: skipped {len(stats['unidentified_rows'])} Unidentified row(s)."
+            f"Used RRF={UNIDENTIFIED_RRF:.1f} for "
+            f"{len(stats['unidentified_rows'])} Unidentified row(s)."
         )
 
 

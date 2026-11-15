@@ -32,8 +32,12 @@ or prefix notation such as `C2-benzene`. In both cases the extracted number is
 substituted for `n` in that class's formula rule.
 
 A trailing uncertainty marker such as `Methylpiperazine (?)` is ignored during
-dictionary lookup. Rows explicitly named `Unidentified` are skipped with a
-warning because no chemically valid formula can be inferred from that label.
+dictionary lookup. Rows whose `Group Name` is `Unidentified` use a fixed
+`RRF = 1.2`, keep C, H, Formula and Molecular Weight empty, and participate in
+the same `RRF*V` normalization as identified components. For compatibility,
+the same behavior applies when `Compound Name` is `Unidentified` and Group Name
+is empty. Additional unknown-component labels can be added to
+`core.UNIDENTIFIED_LABELS`.
 
 Examples:
 

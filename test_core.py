@@ -121,6 +121,11 @@ class InputColumnTests(unittest.TestCase):
         with self.assertRaises(core.UnidentifiedChemical):
             core.resolve_input_chemical("Unidentified", None, self.rows)
 
+    def test_unidentified_name_matching_is_case_and_whitespace_insensitive(self):
+        for value in ["Unidentified", "unidentified", "UNIDENTIFIED", " Unidentified "]:
+            with self.subTest(value=value):
+                self.assertTrue(core.is_unidentified_name(value))
+
     def test_group_name_only_uses_class_rule(self):
         resolved = core.resolve_input_chemical(None, "aromatic C10", self.rows)
         self.assertEqual(resolved.formula, "C10H14")
@@ -156,6 +161,68 @@ class InputColumnTests(unittest.TestCase):
 
             self.assertEqual(stats["calculated_rows"], 1)
             self.assertEqual(result.cell(2, headers["Formula"]).value, "C7H8")
+
+    def test_unidentified_rows_use_fixed_rrf_and_enter_normalization(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            input_path = Path(temp_dir) / "input.xlsx"
+            output_path = Path(temp_dir) / "output.xlsx"
+            wb = Workbook()
+            ws = wb.active
+            ws.append(["Compound Name", "Group Name", "Volume"])
+            ws.append(["Toluene", "Unidentified", 100])
+            ws.append([None, " unidentified ", 50])
+            ws.append([None, "UNIDENTIFIED", 25])
+            ws.append([None, "aromatic C10", 200])
+            wb.save(input_path)
+
+            stats = core.calculate_file(input_path, self.rows, output_path)
+            result_wb = load_workbook(output_path, data_only=True)
+            result = result_wb.active
+            headers = {cell.value: cell.column for cell in result[1]}
+
+            unidentified_rrf_v = [120.0, 60.0, 30.0]
+            identified = core.resolve_input_chemical(None, "aromatic C10", self.rows)
+            identified_rrf_v = (
+                core.calculate_rrf(identified.molecular_weight, identified.carbon_count)
+                * 200
+            )
+            expected_total = sum(unidentified_rrf_v) + identified_rrf_v
+
+            self.assertEqual(stats["calculated_rows"], 4)
+            self.assertEqual(len(stats["unidentified_rows"]), 3)
+            self.assertTrue(math.isclose(stats["sum_rrf_v"], expected_total))
+            self.assertTrue(math.isclose(stats["sum_w"], 100.0))
+
+            for row_idx, expected_rrf_v in zip(range(2, 5), unidentified_rrf_v):
+                self.assertIsNone(result.cell(row_idx, headers["C"]).value)
+                self.assertIsNone(result.cell(row_idx, headers["H"]).value)
+                self.assertIsNone(result.cell(row_idx, headers["Formula"]).value)
+                self.assertIsNone(result.cell(row_idx, headers["Molecular Weight"]).value)
+                self.assertEqual(result.cell(row_idx, headers["RRF"]).value, 1.2)
+                self.assertEqual(
+                    result.cell(row_idx, headers["RRF*V"]).value,
+                    expected_rrf_v,
+                )
+                expected_w = expected_rrf_v / expected_total * 100
+                self.assertTrue(
+                    math.isclose(result.cell(row_idx, headers["w, %"]).value, expected_w)
+                )
+
+            summary = result_wb[core.SUMMARY_SHEET_NAME]
+            summary_headers = {cell.value: cell.column for cell in summary[1]}
+            unidentified_row = next(
+                row for row in range(2, summary.max_row + 1)
+                if summary.cell(row, 1).value == "Unidentified"
+            )
+            expected_unidentified_w = sum(unidentified_rrf_v) / expected_total * 100
+            self.assertTrue(
+                math.isclose(
+                    summary.cell(
+                        unidentified_row, summary_headers["Unidentified"]
+                    ).value,
+                    expected_unidentified_w,
+                )
+            )
 
     def test_header_requires_at_least_one_name_column(self):
         ws = Workbook().active

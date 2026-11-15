@@ -333,6 +333,11 @@ class RRFWindow(QMainWindow):
                 errors.append(f"row {row_idx}: invalid Volume = {volume!r}")
                 continue
 
+            if core.is_unidentified_input(compound_name, group_name):
+                identity = group_name if core.has_text(group_name) else compound_name
+                unidentified_rows.append((row_idx, core.normalize_text(identity)))
+                continue
+
             try:
                 resolved = core.resolve_input_chemical(
                     compound_name, group_name, dictionary_rows
@@ -379,8 +384,8 @@ class RRFWindow(QMainWindow):
             )
         if unidentified_rows:
             warnings.append(
-                f"{len(unidentified_rows)} Unidentified row(s) will be skipped because "
-                "their molecular formula is unknown."
+                f"{len(unidentified_rows)} Unidentified row(s) will use fixed "
+                f"RRF = {core.UNIDENTIFIED_RRF:.1f} and will be included in normalization."
             )
 
         return {
@@ -480,8 +485,9 @@ class RRFWindow(QMainWindow):
             )
         if stats["unidentified_rows"]:
             self._log(
-                f"WARNING: skipped {len(stats['unidentified_rows'])} Unidentified "
-                "row(s) without a molecular formula."
+                f"INFO: used RRF = {core.UNIDENTIFIED_RRF:.1f} for "
+                f"{len(stats['unidentified_rows'])} Unidentified row(s); they were "
+                "included in normalization."
             )
 
         self.status_label.setText("Status: finished")
