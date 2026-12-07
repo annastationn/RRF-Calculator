@@ -1,4 +1,5 @@
 import math
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -64,6 +65,43 @@ class FormulaRuleTests(unittest.TestCase):
         self.assertEqual(len(core.ATOMIC_WEIGHTS), 118)
         elements, _ = core.parse_molecular_formula("Na2MoO4")
         self.assertEqual(elements, {"Na": 2, "Mo": 1, "O": 4})
+
+
+class DictionaryFileTests(unittest.TestCase):
+    def setUp(self):
+        self.rows = [
+            {
+                "name": "phenol",
+                "type": "compound",
+                "formula_rule": "C6H6O",
+                "summary_group": "phenols",
+            },
+            {
+                "name": "aromatic",
+                "type": "class",
+                "formula_rule": "C[n]H[2*n-6]",
+                "summary_group": "aromatics",
+            },
+        ]
+
+    def test_dictionary_export_import_round_trip(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "dictionary.json"
+
+            saved = core.save_dictionary_json(path, self.rows)
+            loaded = core.load_dictionary_json(path)
+
+            self.assertEqual(loaded, saved)
+            self.assertEqual(loaded, core.validate_dictionary(self.rows))
+            self.assertTrue(path.read_text(encoding="utf-8").endswith("\n"))
+
+    def test_dictionary_import_rejects_non_list_json(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "dictionary.json"
+            path.write_text(json.dumps({"name": "phenol"}), encoding="utf-8")
+
+            with self.assertRaisesRegex(ValueError, "must contain a list"):
+                core.load_dictionary_json(path)
 
 
 class InputColumnTests(unittest.TestCase):

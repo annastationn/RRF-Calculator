@@ -92,10 +92,9 @@ class RRFWindow(QMainWindow):
 
     def _save_user_dictionary(self) -> None:
         rows = self._dictionary_from_table()
-        rows = core.validate_dictionary(rows)
-        with self._user_dictionary_path().open("w", encoding="utf-8") as f:
-            json.dump(rows, f, ensure_ascii=False, indent=2)
-        self.dictionary_rows = rows
+        self.dictionary_rows = core.save_dictionary_json(
+            self._user_dictionary_path(), rows
+        )
 
     # -------------------- interface --------------------
 
@@ -170,6 +169,10 @@ class RRFWindow(QMainWindow):
         add_btn.clicked.connect(self._add_dictionary_row)
         delete_btn = QPushButton("Delete selected")
         delete_btn.clicked.connect(self._delete_dictionary_rows)
+        import_btn = QPushButton("Import dictionary…")
+        import_btn.clicked.connect(self._import_dictionary_clicked)
+        export_btn = QPushButton("Export dictionary…")
+        export_btn.clicked.connect(self._export_dictionary_clicked)
         reset_btn = QPushButton("Restore defaults")
         reset_btn.clicked.connect(self._restore_defaults)
         save_btn = QPushButton("Save dictionary")
@@ -178,6 +181,8 @@ class RRFWindow(QMainWindow):
         controls.addWidget(add_btn)
         controls.addWidget(delete_btn)
         controls.addStretch(1)
+        controls.addWidget(import_btn)
+        controls.addWidget(export_btn)
         controls.addWidget(reset_btn)
         controls.addWidget(save_btn)
         layout.addLayout(controls)
@@ -254,6 +259,79 @@ class RRFWindow(QMainWindow):
             return
         self._log("Chemical dictionary saved.")
         QMessageBox.information(self, "Dictionary", "Chemical dictionary saved.")
+
+    def _export_dictionary_clicked(self) -> None:
+        default_path = Path.home() / "rrf_chemical_dictionary.json"
+        filename, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export chemical dictionary",
+            str(default_path),
+            "JSON files (*.json)",
+        )
+        if not filename:
+            return
+
+        output_path = Path(filename)
+        if output_path.suffix.lower() != ".json":
+            output_path = output_path.with_suffix(".json")
+
+        try:
+            rows = self._dictionary_from_table()
+            core.save_dictionary_json(output_path, rows)
+        except Exception as exc:
+            QMessageBox.critical(self, "Export error", str(exc))
+            return
+
+        self._log(f"Chemical dictionary exported: {output_path}")
+        QMessageBox.information(
+            self,
+            "Dictionary exported",
+            f"Dictionary saved to:\n{output_path}",
+        )
+
+    def _import_dictionary_clicked(self) -> None:
+        filename, _ = QFileDialog.getOpenFileName(
+            self,
+            "Import chemical dictionary",
+            "",
+            "JSON files (*.json)",
+        )
+        if not filename:
+            return
+
+        input_path = Path(filename)
+        try:
+            rows = core.load_dictionary_json(input_path)
+        except Exception as exc:
+            QMessageBox.critical(
+                self,
+                "Import error",
+                f"The selected file is not a valid chemical dictionary.\n\n{exc}",
+            )
+            return
+
+        answer = QMessageBox.question(
+            self,
+            "Import dictionary",
+            f"Replace the current dictionary with {len(rows)} imported entries?",
+        )
+        if answer != QMessageBox.Yes:
+            return
+
+        try:
+            rows = core.save_dictionary_json(self._user_dictionary_path(), rows)
+        except Exception as exc:
+            QMessageBox.critical(self, "Import error", str(exc))
+            return
+
+        self.dictionary_rows = rows
+        self._fill_dictionary_table()
+        self._log(f"Chemical dictionary imported: {input_path}")
+        QMessageBox.information(
+            self,
+            "Dictionary imported",
+            f"Imported and activated {len(rows)} dictionary entries.",
+        )
 
     def _restore_defaults(self) -> None:
         answer = QMessageBox.question(

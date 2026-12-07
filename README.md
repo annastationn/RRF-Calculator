@@ -93,6 +93,21 @@ The program parses the final formula and automatically calculates:
 All 118 currently named chemical elements are recognized. For elements without
 a standard atomic weight, the representative isotope mass number is used.
 
+## Moving the chemical dictionary to another computer
+
+The **Chemical dictionary** tab includes two portability actions:
+
+- **Export dictionary…** validates the entries currently shown in the table and
+  saves them to a portable UTF-8 JSON file.
+- **Import dictionary…** validates a previously exported JSON file, asks for
+  confirmation, replaces the current dictionary and saves it as the active
+  user dictionary on that computer.
+
+This makes custom classes and compounds available on another installation
+without manually recreating them. Importing replaces the whole current
+dictionary, so export a backup first if the destination already contains
+custom entries.
+
 ## RRF model
 
 The calculation is isolated in `core.calculate_rrf()`:

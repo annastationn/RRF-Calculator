@@ -480,6 +480,15 @@ def load_dictionary_json(path: Path) -> list[dict[str, str]]:
     return validate_dictionary(rows)
 
 
+def save_dictionary_json(path: Path, rows: list[dict]) -> list[dict[str, str]]:
+    """Validate and save a portable chemical dictionary JSON file."""
+    validated = validate_dictionary(rows)
+    with path.open("w", encoding="utf-8") as f:
+        json.dump(validated, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    return validated
+
+
 def resolve_group_name(group_name: object, dictionary_rows: list[dict]) -> ResolvedChemical:
     text = normalize_text(group_name)
     if normalize_lookup_name(text) == "unidentified":
