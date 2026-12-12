@@ -33,8 +33,11 @@ substituted for `n` in that class's formula rule.
 
 A trailing uncertainty marker such as `Methylpiperazine (?)` is ignored during
 dictionary lookup. Rows whose `Group Name` is `Unidentified` use a fixed
-`RRF = 1.2`, keep C, H, Formula and Molecular Weight empty, and participate in
-the same `RRF*V` normalization as identified components. For compatibility,
+RRF selected before calculation. The Calculation tab offers `0.8`, `1.0` and
+`1.2` (default), and also accepts another positive number entered manually.
+The selected value applies to every `Unidentified` row in that calculation.
+These rows keep C, H, Formula and Molecular Weight empty and participate in the
+same `RRF*V` normalization as identified components. For compatibility,
 the same behavior applies when `Compound Name` is `Unidentified` and Group Name
 is empty. Additional unknown-component labels can be added to
 `core.UNIDENTIFIED_LABELS`.

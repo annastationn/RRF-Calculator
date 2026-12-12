@@ -30,7 +30,9 @@ from openpyxl.styles import Alignment, Font
 
 
 NORMALIZATION_FACTOR = 0.83905
-UNIDENTIFIED_RRF = 1.2
+DEFAULT_UNIDENTIFIED_RRF = 1.2
+# Backward-compatible name for integrations that imported the old constant.
+UNIDENTIFIED_RRF = DEFAULT_UNIDENTIFIED_RRF
 # Extend this set if source files introduce additional labels for unknown peaks.
 UNIDENTIFIED_LABELS = frozenset({"unidentified"})
 # Conventional atomic weights are used where they exist. For elements that do
@@ -579,6 +581,20 @@ def is_unidentified_input(compound_name: object, group_name: object) -> bool:
     return not has_text(group_name) and is_unidentified_name(compound_name)
 
 
+def parse_unidentified_rrf(value: object) -> float:
+    """Parse and validate the user-selected RRF for unidentified components."""
+    if isinstance(value, bool):
+        raise ValueError("RRF for Unidentified must be a positive number.")
+    text = str(value).strip().replace(",", ".")
+    try:
+        rrf = float(text)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("RRF for Unidentified must be a positive number.") from exc
+    if not math.isfinite(rrf) or rrf <= 0:
+        raise ValueError("RRF for Unidentified must be greater than zero.")
+    return rrf
+
+
 def resolve_input_chemical(
     compound_name: object,
     group_name: object,
@@ -762,8 +778,14 @@ def create_summary_sheet(wb, calculated_rows: list[dict], total_rrf_v: float, su
     ws_summary.row_dimensions[1].height = 42
 
 
-def calculate_file(input_path: Path, dictionary_rows: list[dict], output_path: Path) -> dict:
+def calculate_file(
+    input_path: Path,
+    dictionary_rows: list[dict],
+    output_path: Path,
+    unidentified_rrf: float = DEFAULT_UNIDENTIFIED_RRF,
+) -> dict:
     dictionary_rows = validate_dictionary(dictionary_rows)
+    unidentified_rrf = parse_unidentified_rrf(unidentified_rrf)
 
     wb = load_workbook(input_path)
     ws = wb.active
@@ -804,7 +826,7 @@ def calculate_file(input_path: Path, dictionary_rows: list[dict], output_path: P
 
         if is_unidentified_input(compound_name, group_name):
             identity = group_name if has_text(group_name) else compound_name
-            rrf_v = UNIDENTIFIED_RRF * volume
+            rrf_v = unidentified_rrf * volume
             unidentified_rows.append((row_idx, normalize_text(identity)))
             calculated_rows.append(
                 {
@@ -815,7 +837,7 @@ def calculate_file(input_path: Path, dictionary_rows: list[dict], output_path: P
                     "H": None,
                     "Formula": None,
                     "Molecular Weight": None,
-                    "RRF": UNIDENTIFIED_RRF,
+                    "RRF": unidentified_rrf,
                     "RRF*V": rrf_v,
                 }
             )
@@ -899,6 +921,7 @@ def calculate_file(input_path: Path, dictionary_rows: list[dict], output_path: P
         "skipped_no_c": skipped_no_c,
         "compound_fallback_rows": compound_fallback_rows,
         "unidentified_rows": unidentified_rows,
+        "unidentified_rrf": unidentified_rrf,
         "summary_sheet": SUMMARY_SHEET_NAME,
     }
 
@@ -910,11 +933,21 @@ def main() -> None:
     parser.add_argument("input", type=Path, help="Input .xlsx file")
     parser.add_argument("dictionary", type=Path, help="Chemical dictionary JSON")
     parser.add_argument("-o", "--output", type=Path, default=None)
+    parser.add_argument(
+        "--unidentified-rrf",
+        default=DEFAULT_UNIDENTIFIED_RRF,
+        help="RRF used for Unidentified rows (default: 1.2)",
+    )
     args = parser.parse_args()
 
     output = args.output or args.input.with_name(args.input.stem + "_calculated.xlsx")
     rows = load_dictionary_json(args.dictionary)
-    stats = calculate_file(args.input, rows, output)
+    stats = calculate_file(
+        args.input,
+        rows,
+        output,
+        unidentified_rrf=args.unidentified_rrf,
+    )
 
     print(f"Done: {output}")
     print(f"Calculated rows: {stats['calculated_rows']}")
@@ -932,7 +965,7 @@ def main() -> None:
         )
     if stats["unidentified_rows"]:
         print(
-            f"Used RRF={UNIDENTIFIED_RRF:.1f} for "
+            f"Used RRF={stats['unidentified_rrf']:g} for "
             f"{len(stats['unidentified_rows'])} Unidentified row(s)."
         )
 

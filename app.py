@@ -123,6 +123,27 @@ class RRFWindow(QMainWindow):
         file_row.addWidget(choose)
         layout.addLayout(file_row)
 
+        rrf_row = QHBoxLayout()
+        rrf_label = QLabel("RRF for Unidentified:")
+        self.unidentified_rrf_combo = QComboBox()
+        self.unidentified_rrf_combo.setEditable(True)
+        self.unidentified_rrf_combo.addItems(["0.8", "1.0", "1.2"])
+        self.unidentified_rrf_combo.setCurrentText(
+            f"{core.DEFAULT_UNIDENTIFIED_RRF:g}"
+        )
+        self.unidentified_rrf_combo.setInsertPolicy(QComboBox.NoInsert)
+        self.unidentified_rrf_combo.setMinimumWidth(110)
+        self.unidentified_rrf_combo.setToolTip(
+            "Choose 0.8, 1.0 or 1.2, or enter another positive number."
+        )
+        rrf_hint = QLabel("Choose a preset or enter your own positive value")
+        rrf_hint.setStyleSheet("color: #666;")
+        rrf_row.addWidget(rrf_label)
+        rrf_row.addWidget(self.unidentified_rrf_combo)
+        rrf_row.addWidget(rrf_hint)
+        rrf_row.addStretch(1)
+        layout.addLayout(rrf_row)
+
         button_row = QHBoxLayout()
         validate_btn = QPushButton("Validate")
         validate_btn.clicked.connect(self._validate_clicked)
@@ -364,11 +385,17 @@ class RRFWindow(QMainWindow):
         self.status_label.setText("Status: file selected")
         self._log(f"Selected: {path}")
 
+    def _selected_unidentified_rrf(self) -> float:
+        return core.parse_unidentified_rrf(
+            self.unidentified_rrf_combo.currentText()
+        )
+
     def _scan_file(self):
         if self.input_path is None:
             raise ValueError("Choose an XLSX file first.")
 
         dictionary_rows = core.validate_dictionary(self._dictionary_from_table())
+        unidentified_rrf = self._selected_unidentified_rrf()
 
         wb = load_workbook(self.input_path, read_only=True, data_only=False)
         ws = wb.active
@@ -463,7 +490,7 @@ class RRFWindow(QMainWindow):
         if unidentified_rows:
             warnings.append(
                 f"{len(unidentified_rows)} Unidentified row(s) will use fixed "
-                f"RRF = {core.UNIDENTIFIED_RRF:.1f} and will be included in normalization."
+                f"RRF = {unidentified_rrf:g} and will be included in normalization."
             )
 
         return {
@@ -472,6 +499,7 @@ class RRFWindow(QMainWindow):
             "errors": errors,
             "warnings": warnings,
             "unknown": unknown,
+            "unidentified_rrf": unidentified_rrf,
         }
 
     def _show_scan(self, result) -> None:
@@ -530,7 +558,12 @@ class RRFWindow(QMainWindow):
 
         try:
             self._save_user_dictionary()
-            stats = core.calculate_file(self.input_path, self.dictionary_rows, output_path)
+            stats = core.calculate_file(
+                self.input_path,
+                self.dictionary_rows,
+                output_path,
+                unidentified_rrf=result["unidentified_rrf"],
+            )
         except PermissionError:
             QMessageBox.critical(
                 self,
@@ -563,7 +596,7 @@ class RRFWindow(QMainWindow):
             )
         if stats["unidentified_rows"]:
             self._log(
-                f"INFO: used RRF = {core.UNIDENTIFIED_RRF:.1f} for "
+                f"INFO: used RRF = {stats['unidentified_rrf']:g} for "
                 f"{len(stats['unidentified_rows'])} Unidentified row(s); they were "
                 "included in normalization."
             )

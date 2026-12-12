@@ -66,6 +66,23 @@ class FormulaRuleTests(unittest.TestCase):
         elements, _ = core.parse_molecular_formula("Na2MoO4")
         self.assertEqual(elements, {"Na": 2, "Mo": 1, "O": 4})
 
+    def test_unidentified_rrf_accepts_presets_custom_and_decimal_comma(self):
+        for value, expected in [
+            ("0.8", 0.8),
+            ("1.0", 1.0),
+            ("1.2", 1.2),
+            ("1.37", 1.37),
+            ("1,45", 1.45),
+        ]:
+            with self.subTest(value=value):
+                self.assertEqual(core.parse_unidentified_rrf(value), expected)
+
+    def test_unidentified_rrf_rejects_invalid_values(self):
+        for value in ["", "text", "0", "-1", "nan", "inf", True]:
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    core.parse_unidentified_rrf(value)
+
 
 class DictionaryFileTests(unittest.TestCase):
     def setUp(self):
@@ -261,6 +278,32 @@ class InputColumnTests(unittest.TestCase):
                     expected_unidentified_w,
                 )
             )
+
+    def test_custom_unidentified_rrf_is_used_for_each_peak(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            input_path = Path(temp_dir) / "input.xlsx"
+            output_path = Path(temp_dir) / "output.xlsx"
+            wb = Workbook()
+            ws = wb.active
+            ws.append(["Group Name", "Volume"])
+            ws.append(["Unidentified", 100])
+            ws.append(["Unidentified", 50])
+            wb.save(input_path)
+
+            stats = core.calculate_file(
+                input_path,
+                self.rows,
+                output_path,
+                unidentified_rrf=0.8,
+            )
+            result = load_workbook(output_path, data_only=True).active
+            headers = {cell.value: cell.column for cell in result[1]}
+
+            self.assertEqual(stats["unidentified_rrf"], 0.8)
+            self.assertEqual(result.cell(2, headers["RRF"]).value, 0.8)
+            self.assertEqual(result.cell(3, headers["RRF"]).value, 0.8)
+            self.assertEqual(result.cell(2, headers["RRF*V"]).value, 80)
+            self.assertEqual(result.cell(3, headers["RRF*V"]).value, 40)
 
     def test_header_requires_at_least_one_name_column(self):
         ws = Workbook().active
